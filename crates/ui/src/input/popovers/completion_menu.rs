@@ -11,6 +11,7 @@ use lsp_types::{CompletionItem, CompletionTextEdit};
 const MAX_MENU_WIDTH: Pixels = px(320.);
 const MAX_MENU_HEIGHT: Pixels = px(240.);
 const POPOVER_GAP: Pixels = px(4.);
+const MENU_WIDTH_PADDING: Pixels = px(24.);
 
 use crate::{
     ActiveTheme, IndexPath, Selectable, actions, h_flex,
@@ -107,6 +108,7 @@ impl RenderOnce for CompletionMenuItem {
             .p_1()
             .text_xs()
             .line_height(relative(1.))
+            .whitespace_nowrap()
             .rounded(cx.theme().radius.half())
             .when(item.deprecated.unwrap_or(false), |this| this.line_through())
             .hover(|this| this.bg(cx.theme().accent.opacity(0.8)))
@@ -409,6 +411,7 @@ impl Render for CompletionMenu {
             .and_then(|item| item.documentation.clone());
 
         let max_width = MAX_MENU_WIDTH.min(window.bounds().size.width - pos.x);
+        let item_w = self.list.read(cx).measured_item_size().width;
         let abs_pos = self.editor.read(cx).input_bounds.origin + pos;
         let vertical_layout =
             abs_pos.x + MAX_MENU_WIDTH + POPOVER_GAP + MAX_MENU_WIDTH + POPOVER_GAP
@@ -428,6 +431,9 @@ impl Render for CompletionMenu {
                     editor_popover("completion-menu", cx)
                         .max_w(max_width)
                         .min_w(px(120.))
+                        .when(item_w > px(0.), |this| {
+                            this.w((item_w + MENU_WIDTH_PADDING).min(max_width))
+                        })
                         .child(List::new(&self.list).max_h(MAX_MENU_HEIGHT)),
                 )
                 .when_some(selected_documentation, |this, documentation| {

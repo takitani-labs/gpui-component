@@ -230,6 +230,11 @@ where
         cx.notify();
     }
 
+    /// Returns the measured size of the item used for measurement.
+    pub(crate) fn measured_item_size(&self) -> gpui::Size<gpui::Pixels> {
+        self.rows_cache.item_size()
+    }
+
     /// Scroll to the item at the given index.
     pub fn scroll_to_item(
         &mut self,

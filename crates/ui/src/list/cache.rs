@@ -88,6 +88,11 @@ impl RowsCache {
         self.items_count
     }
 
+    /// Returns the measured size of a single list item.
+    pub(crate) fn item_size(&self) -> Size<Pixels> {
+        self.measured_size.item_size
+    }
+
     /// Returns the index of the  Entry with given path in the flattened rows.
     pub(crate) fn position_of(&self, path: &IndexPath) -> Option<usize> {
         self.entities
