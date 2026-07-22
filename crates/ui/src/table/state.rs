@@ -230,6 +230,10 @@ pub struct TableState<D: TableDelegate> {
     selection_mode: SelectionMode,
     right_clicked_row: Option<usize>,
     right_clicked_cell: Option<(usize, usize)>,
+    /// One-shot flag: a cell right-click in the current mouse dispatch has
+    /// already recorded the click, so the ancestor row handler must not
+    /// overwrite it. Consumed by `on_row_right_click`.
+    suppress_row_right_click: bool,
     selected_col: Option<usize>,
     selected_cell: Option<(usize, usize)>,
 
@@ -261,6 +265,7 @@ where
             selected_row: None,
             right_clicked_row: None,
             right_clicked_cell: None,
+            suppress_row_right_click: false,
             selected_col: None,
             selected_cell: None,
             resizing_col: None,
@@ -633,6 +638,11 @@ where
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A cell handler deeper in this same dispatch already recorded the
+        // click; clobbering the cell coordinate here would erase it.
+        if std::mem::take(&mut self.suppress_row_right_click) {
+            return;
+        }
         self.right_clicked_row = row_ix;
         self.right_clicked_cell = None;
         cx.emit(TableEvent::RightClickedRow(row_ix));
@@ -650,9 +660,15 @@ where
             return;
         }
 
-        cx.stop_propagation();
+        // Record the cell AND its row, and let the event keep bubbling: the
+        // context-menu trigger listens on an ancestor in the bubble phase, so
+        // stopping propagation here silently disabled the table's context menu
+        // for every cell-selectable table (the menu builder keys off
+        // `right_clicked_row`). The row handler on the ancestor is told to
+        // stand down for this dispatch instead.
         self.right_clicked_cell = Some((row_ix, col_ix));
-        self.right_clicked_row = None;
+        self.right_clicked_row = Some(row_ix);
+        self.suppress_row_right_click = true;
         cx.emit(TableEvent::RightClickedCell(row_ix, col_ix));
     }
 
