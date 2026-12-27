@@ -273,6 +273,11 @@ impl Sizable for OtpInput {
 }
 impl RenderOnce for OtpInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if window.is_window_active() && self.state.focus_handle(cx).is_focused(window) {
+            let blink_cursor = self.state.read(cx).blink_cursor.clone();
+            blink_cursor.update(cx, |cursor, _| cursor.focused = true);
+        }
+
         let state = self.state.read(cx);
         let blink_show = state.blink_cursor.read(cx).visible();
         let is_focused = state.focus_handle.is_focused(window);

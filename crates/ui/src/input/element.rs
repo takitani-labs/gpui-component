@@ -2234,6 +2234,11 @@ impl Element for TextElement {
             state.scroll_size = prepaint.scroll_size;
             state.update_scroll_offset(Some(prepaint.cursor_scroll_offset), cx);
             state.deferred_scroll_offset = None;
+            if focused && window.is_window_active() {
+                state
+                    .blink_cursor
+                    .update(cx, |cursor, _| cursor.focused = true);
+            }
 
             cx.notify();
         });
