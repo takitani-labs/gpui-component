@@ -566,7 +566,7 @@ impl Element for Scrollbar {
             };
 
             // Hide scrollbar, if the scroll area is smaller than the container.
-            if scroll_area_size <= container_size {
+            if scroll_area_size < container_size + px(1.) {
                 has_both = false;
                 continue;
             }
@@ -978,5 +978,62 @@ impl Element for Scrollbar {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, Render, TestAppContext, canvas};
+
+    const CONTAINER: Size<Pixels> = size(px(200.), px(100.5));
+
+    #[derive(Default)]
+    struct ScrollbarTest {
+        content: Size<Pixels>,
+        /// The axes that have a scrollbar, with the room that it leaves at its end.
+        shown: Rc<Cell<Vec<(Axis, Pixels)>>>,
+    }
+
+    impl Render for ScrollbarTest {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (content, shown) = (self.content, self.shown.clone());
+            canvas(
+                move |_, window, cx| {
+                    let bounds = Bounds::new(Point::default(), CONTAINER);
+                    let mut scrollbar = Scrollbar::new(&ScrollHandle::new()).scroll_size(content);
+                    let states = scrollbar
+                        .prepaint(None, None, bounds, &mut (), window, cx)
+                        .states;
+                    shown.set(states.iter().map(|s| (s.axis, s.margin_end)).collect());
+                },
+                |_, _, _, _| {},
+            )
+        }
+    }
+
+    /// An axis has a scrollbar only if the content can scroll by a whole pixel on it.
+    #[gpui::test]
+    fn test_scrollbar_needs_a_pixel_to_scroll(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|_, _| ScrollbarTest::default());
+        let mut shown = |width: f32, height: f32| {
+            view.update(cx, |view, cx| {
+                view.content = CONTAINER + size(px(width), px(height));
+                cx.notify();
+            });
+            view.read_with(cx, |view, _| view.shown.take())
+        };
+        let horizontal = (Axis::Horizontal, WIDTH);
+        let vertical = (Axis::Vertical, px(0.));
+
+        for less in [-50., 0., 0.004, 0.5, 0.99] {
+            assert_eq!(shown(less, less), [], "{less}");
+            assert_eq!(shown(less, 1.), [vertical], "{less}");
+            assert_eq!(shown(1., less), [horizontal], "{less}");
+        }
+        for more in [1., 1.5, 5000.] {
+            assert_eq!(shown(more, more), [horizontal, vertical], "{more}");
+        }
     }
 }
