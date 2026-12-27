@@ -26,7 +26,7 @@ impl OtpState {
     /// Create a new [`OtpState`] with the specified length.
     pub fn new(length: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let blink_cursor = cx.new(|_| BlinkCursor::new());
+        let blink_cursor = cx.new(|cx| BlinkCursor::new(focus_handle.clone(), window, cx));
         let input_state = cx.new(|cx| InputState::new(window, cx));
 
         let _subscriptions = vec![

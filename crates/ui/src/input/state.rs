@@ -459,7 +459,7 @@ impl InputState {
     /// See also: [`Self::multi_line`], [`Self::auto_grow`] to set other mode.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle().tab_stop(true);
-        let blink_cursor = cx.new(|_| BlinkCursor::new());
+        let blink_cursor = cx.new(|cx| BlinkCursor::new(focus_handle.clone(), window, cx));
         let history = History::new().group_interval(std::time::Duration::from_secs(1));
 
         let _subscriptions = vec![
