@@ -2224,6 +2224,9 @@ impl Element for TextElement {
 
         self.state.update(cx, |state, cx| {
             state.last_layout = Some(prepaint.last_layout.clone());
+            if state.preferred_column.is_none() {
+                state.update_preferred_column();
+            }
             state.last_bounds = Some(bounds);
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);

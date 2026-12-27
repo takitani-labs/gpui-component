@@ -1204,7 +1204,6 @@ impl InputState {
         let offset = self.text.position_to_offset(&position);
 
         self.move_to(offset, None, cx);
-        self.update_preferred_column();
         self.focus(window, cx);
     }
 
@@ -2854,7 +2853,7 @@ impl EntityInputHandler for InputState {
         self.lsp.update(&self.text, window, cx);
         self.selected_range = (new_offset..new_offset).into();
         self.ime_marked_range.take();
-        self.update_preferred_column();
+        self.preferred_column = None;
         self.update_search(cx);
         self.mode.update_auto_grow(&self.display_map);
         if !self.silent_replace_text {
@@ -2939,6 +2938,7 @@ impl EntityInputHandler for InputState {
                 .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len())
                 .into();
         }
+        self.preferred_column = None;
         self.mode.update_auto_grow(&self.display_map);
         self.history.start_grouping();
         self.push_history(&old_text, &range, new_text);
@@ -3574,5 +3574,89 @@ ORDER BY id
                 );
             });
         });
+    }
+
+    /// After any change of the text, Up and Down keep the column of the caret,
+    /// as they do after a move with the arrow keys.
+    #[gpui::test]
+    fn test_vertical_move_keeps_column_after_edit(cx: &mut TestAppContext) {
+        type Step = fn(&mut InputState, &mut Window, &mut Context<InputState>);
+        const UP: Step = |s, w, cx| s.up(&MoveUp, w, cx);
+        const DOWN: Step = |s, w, cx| s.down(&MoveDown, w, cx);
+        const TYPE: Step = |s, w, cx| s.replace_text_in_range(None, "x", w, cx);
+        const TYPE_WIDE: Step = |s, w, cx| s.replace_text_in_range(None, "🍀", w, cx);
+        const PASTE: Step = |s, w, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("🍀\nab".into()));
+            s.paste(&Paste, w, cx);
+        };
+        const BACKSPACE: Step = |s, w, cx| s.backspace(&Backspace, w, cx);
+        const DELETE: Step = |s, w, cx| s.delete(&Delete, w, cx);
+        const UNDO: Step = |s, w, cx| s.undo(&Undo, w, cx);
+        const REDO: Step = |s, w, cx| s.redo(&Redo, w, cx);
+        const SELECT: Step = |s, w, cx| s.select_left(&SelectLeft, w, cx);
+        const COMPOSE: Step = |s, w, cx| s.replace_and_mark_text_in_range(None, "n", None, w, cx);
+        const DROP: Step = |s, w, cx| s.replace_and_mark_text_in_range(None, "", None, w, cx);
+        const SET_VALUE: Step = |s, w, cx| s.set_value("abcdef\nabcdef", w, cx);
+        const INSERT: Step = |s, w, cx| s.insert("🍀", w, cx);
+        const SCROLL_AWAY: Step = |s, _, cx| s.set_scroll_offset(point(px(0.), px(-9000.)), cx);
+
+        let input_view = InputView::build(cx, |state| state.multi_line(true));
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+        // 10 cells of 9.6 px and the right margin.
+        cx.simulate_resize(gpui::size(px(107.), px(600.)));
+
+        // The caret is at the `|`. Each step is painted before the next one.
+        let mut run = |before: &str, steps: &[Step]| {
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(before.replace('|', ""), window, cx);
+                    state.move_to(before.find('|').unwrap(), None, cx);
+                })
+            });
+            for step in steps {
+                cx.update(|window, cx| input.update(cx, |state, cx| step(state, window, cx)));
+            }
+            input.read_with(&cx, |state, _| {
+                let mut after = state.text.to_string();
+                after.insert(state.cursor(), '|');
+                after
+            })
+        };
+
+        let cases: &[(&str, &[Step], &str)] = &[
+            ("abcdef\nabc|", &[TYPE, UP], "abcd|ef\nabcx"),
+            // Moved by code before the paint of the text that it set.
+            ("abcdef\n🍀|", &[UP], "ab|cdef\n🍀"),
+            ("abc|\nabcdef", &[TYPE, DOWN], "abcx\nabcd|ef"),
+            // With a wide character before the caret.
+            ("abcdef\n🍀🍀|", &[TYPE, UP], "abcde|f\n🍀🍀x"),
+            ("abcdef\na|bcdef", &[TYPE_WIDE, UP], "abc|def\na🍀bcdef"),
+            // In the first and the last line.
+            ("abc|", &[TYPE, UP], "abcx|"),
+            ("abc|", &[TYPE, DOWN], "abcx|"),
+            // In a line that takes two rows.
+            ("abcdefghijkl|", &[TYPE, UP], "abc|defghijklx"),
+            ("a|bcdefghijkl", &[TYPE_WIDE, DOWN], "a🍀bcdefghijk|l"),
+            ("abcdef\nabc|def", &[PASTE, UP], "abcdef\nab|c🍀\nabdef"),
+            ("abcdef\n🍀🍀|", &[BACKSPACE, UP], "ab|cdef\n🍀"),
+            ("abcdef\nabc|def", &[DELETE, UP], "abc|def\nabcef"),
+            ("abcdef\nabc|", &[BACKSPACE, UNDO, UP], "abc|def\nabc"),
+            ("abcdef\n|ab", &[TYPE_WIDE, UNDO, REDO, UP], "ab|cdef\n🍀ab"),
+            // An input method that takes back what it composed.
+            ("abcd\nabc|", &[SELECT, COMPOSE, DROP, UP], "ab|cd\nab"),
+            ("abcdef\nabcdef|", &[SELECT, UP], "abc|def\nabcdef"),
+            // From code.
+            ("abcdef\nabcdef|", &[SET_VALUE, DOWN], "abcdef\n|abcdef"),
+            ("abcdef\nab|cdef", &[INSERT, UP], "abcd|ef\nab🍀cdef"),
+        ];
+        for (ix, (before, steps, after)) in cases.iter().enumerate() {
+            assert_eq!(run(before, steps), *after, "case {ix}");
+        }
+
+        // A line out of sight has no layout, and the caret must not end up within a character.
+        let long = format!("ab|{}", "\néé".repeat(1000));
+        let after = run(&long, &[TYPE, SCROLL_AWAY, DOWN]);
+        assert!(after.starts_with("abx\né|é\n"), "{:?}", after.find('|'));
     }
 }

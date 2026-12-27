@@ -1,4 +1,5 @@
 use gpui::{Context, Point, Window};
+use sum_tree::Bias;
 
 use crate::input::{
     InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
@@ -12,7 +13,10 @@ pub(crate) enum MoveDirection {
 }
 
 impl InputState {
-    /// Called after moving the cursor. Updates preferred_column if we know where the cursor now is.
+    /// Updates preferred_column if we know where the cursor now is.
+    ///
+    /// An edit, and a move that can follow it at once, only reset it: `last_layout` has the new
+    /// text only after the next paint.
     pub(super) fn update_preferred_column(&mut self) {
         let Some(last_layout) = &self.last_layout else {
             self.preferred_column = None;
@@ -49,7 +53,7 @@ impl InputState {
         self.selected_range = (offset..offset).into();
         self.scroll_to(offset, direction, cx);
         self.pause_blink_cursor(cx);
-        self.update_preferred_column();
+        self.preferred_column = None;
         self.hide_context_menu(cx);
         self.clear_inline_completion(cx);
         cx.notify()
@@ -66,6 +70,9 @@ impl InputState {
     ) {
         if self.mode.is_single_line() {
             return;
+        }
+        if self.preferred_column.is_none() {
+            self.update_preferred_column();
         }
         let Some(last_layout) = &self.last_layout else {
             return;
@@ -121,6 +128,7 @@ impl InputState {
                 // Not in visible range, use column directly.
                 let max_line_len = self.text.slice_line(next_point.row).len();
                 new_offset = line_start_offset + column.min(max_line_len);
+                new_offset = self.text.clip_offset(new_offset, Bias::Left);
             }
         }
 
