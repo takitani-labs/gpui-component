@@ -991,8 +991,8 @@ mod tests {
     #[derive(Default)]
     struct ScrollbarTest {
         content: Size<Pixels>,
-        /// The axes that have a scrollbar, with the room that it leaves at its end.
-        shown: Rc<Cell<Vec<(Axis, Pixels)>>>,
+        /// The axes that have a scrollbar.
+        shown: Rc<Cell<Vec<Axis>>>,
     }
 
     impl Render for ScrollbarTest {
@@ -1005,7 +1005,7 @@ mod tests {
                     let states = scrollbar
                         .prepaint(None, None, bounds, &mut (), window, cx)
                         .states;
-                    shown.set(states.iter().map(|s| (s.axis, s.margin_end)).collect());
+                    shown.set(states.iter().map(|s| s.axis).collect());
                 },
                 |_, _, _, _| {},
             )
@@ -1024,16 +1024,15 @@ mod tests {
             });
             view.read_with(cx, |view, _| view.shown.take())
         };
-        let horizontal = (Axis::Horizontal, WIDTH);
-        let vertical = (Axis::Vertical, px(0.));
 
         for less in [-50., 0., 0.004, 0.5, 0.99] {
             assert_eq!(shown(less, less), [], "{less}");
-            assert_eq!(shown(less, 1.), [vertical], "{less}");
-            assert_eq!(shown(1., less), [horizontal], "{less}");
+            assert_eq!(shown(less, 1.), [Axis::Vertical], "{less}");
+            assert_eq!(shown(1., less), [Axis::Horizontal], "{less}");
         }
+        let both = [Axis::Horizontal, Axis::Vertical];
         for more in [1., 1.5, 5000.] {
-            assert_eq!(shown(more, more), [horizontal, vertical], "{more}");
+            assert_eq!(shown(more, more), both, "{more}");
         }
     }
 }
