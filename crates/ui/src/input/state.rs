@@ -2203,7 +2203,7 @@ impl InputState {
             }
         }
         if self.selected_range.is_empty() {
-            self.update_preferred_column();
+            self.preferred_column = None;
         }
         cx.notify()
     }
@@ -2507,6 +2507,7 @@ impl InputState {
 
                 self.display_map.on_layout_changed(wrap_width, cx);
                 self.mode.update_auto_grow(&self.display_map);
+                self.preferred_column = None;
                 cx.notify();
             }
         }
@@ -3598,6 +3599,16 @@ ORDER BY id
         const DROP: Step = |s, w, cx| s.replace_and_mark_text_in_range(None, "", None, w, cx);
         const SET_VALUE: Step = |s, w, cx| s.set_value("abcdef\nabcdef", w, cx);
         const INSERT: Step = |s, w, cx| s.insert("🍀", w, cx);
+        // An edit, a selection and its end, all before the next paint.
+        const INSERT_AND_SELECT: Step = |s, w, cx| {
+            s.insert("🍀", w, cx);
+            s.select_left(&SelectLeft, w, cx);
+            s.select_right(&SelectRight, w, cx);
+        };
+        const DELETE_ALL: Step = |s, w, cx| {
+            s.select_all(&SelectAll, w, cx);
+            s.delete(&Delete, w, cx);
+        };
         const SCROLL_AWAY: Step = |s, _, cx| s.set_scroll_offset(point(px(0.), px(-9000.)), cx);
 
         let input_view = InputView::build(cx, |state| state.multi_line(true));
@@ -3611,7 +3622,8 @@ ORDER BY id
             cx.update(|window, cx| {
                 input.update(cx, |state, cx| {
                     state.set_value(before.replace('|', ""), window, cx);
-                    state.move_to(before.find('|').unwrap(), None, cx);
+                    let caret = state.text.offset_to_position(before.find('|').unwrap());
+                    state.set_cursor_position(caret, window, cx);
                 })
             });
             for step in steps {
@@ -3638,6 +3650,7 @@ ORDER BY id
             // In a line that takes two rows.
             ("abcdefghijkl|", &[TYPE, UP], "abc|defghijklx"),
             ("a|bcdefghijkl", &[TYPE_WIDE, DOWN], "a🍀bcdefghijk|l"),
+            ("abcd efghijk|", &[TYPE, UP], "abcd| efghijkx"),
             ("abcdef\nabc|def", &[PASTE, UP], "abcdef\nab|c🍀\nabdef"),
             ("abcdef\n🍀🍀|", &[BACKSPACE, UP], "ab|cdef\n🍀"),
             ("abcdef\nabc|def", &[DELETE, UP], "abc|def\nabcef"),
@@ -3649,6 +3662,11 @@ ORDER BY id
             // From code.
             ("abcdef\nabcdef|", &[SET_VALUE, DOWN], "abcdef\n|abcdef"),
             ("abcdef\nab|cdef", &[INSERT, UP], "abcd|ef\nab🍀cdef"),
+            (
+                "abcdefgh\na|bcdef",
+                &[INSERT_AND_SELECT, UP],
+                "abc|defgh\na🍀bcdef",
+            ),
         ];
         for (ix, (before, steps, after)) in cases.iter().enumerate() {
             assert_eq!(run(before, steps), *after, "case {ix}");
@@ -3658,5 +3676,39 @@ ORDER BY id
         let long = format!("ab|{}", "\néé".repeat(1000));
         let after = run(&long, &[TYPE, SCROLL_AWAY, DOWN]);
         assert!(after.starts_with("abx\né|é\n"), "{:?}", after.find('|'));
+
+        // Nor has the line of a caret that comes back out of sight.
+        let cases = [
+            ("abcdef\n", "abc|", "\nabc|def\nabc"),
+            ("éé\n", "abc|", "\né|é\nabc"),
+            ("a\n", "abcd efghijk|", "\nabcd| efghijk"),
+        ];
+        for (ix, (lines, last, end)) in cases.iter().enumerate() {
+            let after = run(&(lines.repeat(100) + last), &[DELETE_ALL, UNDO, UP]);
+            assert!(after.ends_with(end), "case {ix}: {:?}", after.find('|'));
+        }
+    }
+
+    /// The first paint lays the text out before it knows the width of the input.
+    #[gpui::test]
+    fn test_vertical_move_keeps_column_after_first_paint(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| {
+            let mut state = state.multi_line(true).default_value("a".repeat(1000));
+            state.selected_range = (1000..1000).into();
+            state
+        });
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            input_view.input.update(cx, |state, cx| {
+                let mut place = state.display_map.offset_to_wrap_display_point(1000);
+                state.up(&MoveUp, window, cx);
+                place.row -= 1;
+                assert_eq!(
+                    state.cursor(),
+                    state.display_map.wrap_display_point_to_offset(place)
+                );
+            })
+        });
     }
 }

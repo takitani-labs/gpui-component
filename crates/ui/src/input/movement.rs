@@ -100,6 +100,7 @@ impl InputState {
             .display_row_to_wrap_row(target_display_row)
             .unwrap_or(display_point.row);
 
+        let wrap_column = display_point.column;
         display_point.row = target_wrap_row;
         display_point.column = 0;
         let mut new_offset = self.display_map.wrap_display_point_to_offset(display_point);
@@ -130,6 +131,16 @@ impl InputState {
                 new_offset = line_start_offset + column.min(max_line_len);
                 new_offset = self.text.clip_offset(new_offset, Bias::Left);
             }
+        } else {
+            // The caret is not in visible range, use its column directly.
+            display_point.column = wrap_column;
+            new_offset = self.display_map.wrap_display_point_to_offset(display_point);
+            let new_point = self.display_map.offset_to_wrap_display_point(new_offset);
+            if new_point.row > target_wrap_row {
+                // The end of a soft wrapped row is the start of the next one.
+                new_offset -= 1;
+            }
+            new_offset = self.text.clip_offset(new_offset, Bias::Left);
         }
 
         self.pause_blink_cursor(cx);
