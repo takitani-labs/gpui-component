@@ -766,6 +766,7 @@ impl Element for Scrollbar {
                         radius = px(0.);
                     }
                     let bounds = state.bounds;
+                    let bar_hitbox = &state.bar_hitbox;
                     let thumb_bounds = state.thumb_bounds;
                     let scroll_area_size = state.scroll_size;
                     let container_size = state.container_size;
@@ -829,9 +830,10 @@ impl Element for Scrollbar {
                         window.on_mouse_event({
                             let state = scrollbar_state.clone();
                             let scroll_handle = self.scroll_handle.clone();
+                            let bar_hitbox = bar_hitbox.clone();
 
-                            move |event: &MouseDownEvent, phase, _, cx| {
-                                if phase.bubble() && bounds.contains(&event.position) {
+                            move |event: &MouseDownEvent, phase, window, cx| {
+                                if phase.bubble() && bar_hitbox.is_hovered(window) {
                                     cx.stop_propagation();
 
                                     if thumb_bounds.contains(&event.position) {
@@ -878,14 +880,16 @@ impl Element for Scrollbar {
                         let scroll_handle = self.scroll_handle.clone();
                         let state = scrollbar_state.clone();
                         let max_fps_duration = Duration::from_millis((1000 / self.max_fps) as u64);
+                        let bar_hitbox = bar_hitbox.clone();
 
-                        move |event: &MouseMoveEvent, _, _, cx| {
+                        move |event: &MouseMoveEvent, _, window, cx| {
                             let mut notify = false;
+                            let is_hovered = bar_hitbox.is_hovered(window);
                             // When is hover to show mode or it was visible,
                             // we need to update the hovered state and increase the last_scroll_time.
                             let need_hover_to_update = is_hover_to_show || is_visible;
                             // Update hovered state for scrollbar
-                            if bounds.contains(&event.position) && need_hover_to_update {
+                            if is_hovered && need_hover_to_update {
                                 state.set(state.get().with_hovered(Some(axis)));
 
                                 if state.get().hovered_axis != Some(axis) {
@@ -901,7 +905,7 @@ impl Element for Scrollbar {
                             }
 
                             // Update hovered state for scrollbar thumb
-                            if thumb_bounds.contains(&event.position) {
+                            if is_hovered && thumb_bounds.contains(&event.position) {
                                 if state.get().hovered_on_thumb != Some(axis) {
                                     state.set(state.get().with_hovered_on_thumb(Some(axis)));
                                     notify = true;
@@ -984,7 +988,10 @@ impl Element for Scrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Context, Render, TestAppContext, canvas};
+    use gpui::{
+        Context, InteractiveElement as _, Modifiers, ParentElement as _, Render, Styled as _,
+        TestAppContext, canvas, div, prelude::FluentBuilder as _,
+    };
 
     const CONTAINER: Size<Pixels> = size(px(200.), px(100.5));
 
@@ -1033,6 +1040,39 @@ mod tests {
         let both = [Axis::Horizontal, Axis::Vertical];
         for more in [1., 1.5, 5000.] {
             assert_eq!(shown(more, more), both, "{more}");
+        }
+    }
+
+    #[derive(Default)]
+    struct CoveredTest {
+        handle: ScrollHandle,
+        covered: bool,
+    }
+
+    impl Render for CoveredTest {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let all = || div().absolute().top_0().left_0().size(px(100.));
+            all()
+                .child(Scrollbar::vertical(&self.handle).scroll_size(size(px(100.), px(1000.))))
+                .when(self.covered, |this| this.child(all().occlude()))
+        }
+    }
+
+    /// A press on what covers the scrollbar, such as a dialog, is not for the scrollbar.
+    #[gpui::test]
+    fn test_covered_scrollbar_takes_no_press(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        for covered in [true, false] {
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                crate::Theme::global_mut(cx).scrollbar_show = ScrollbarShow::Always;
+                CoveredTest {
+                    covered,
+                    ..Default::default()
+                }
+            });
+            cx.simulate_click(point(px(95.), px(90.)), Modifiers::none());
+            let offset = view.read_with(cx, |view, _| view.handle.offset().y);
+            assert_eq!(offset == px(0.), covered, "{offset:?}");
         }
     }
 }
