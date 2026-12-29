@@ -121,7 +121,8 @@ impl Render for FallbackMenuOverlay {
                         .snap_to_window_with_margin(px(8.))
                         .child(active.menu.clone()),
                 )
-                .with_priority(1),
+                // Nothing in the window covers a native menu.
+                .with_priority(usize::MAX),
             );
         }
         root
@@ -143,4 +144,63 @@ pub(super) fn show(
     overlay.update(cx, |overlay, cx| {
         overlay.show(items, position, action_context, window, cx);
     });
+}
+
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
+mod tests {
+    use super::*;
+    use crate::native_menu::NativeMenu;
+    use gpui::{
+        AppContext as _, InteractiveElement as _, Modifiers, MouseButton, Styled as _,
+        TestAppContext,
+    };
+
+    gpui::actions!(fallback_menu_tests, [Chosen]);
+
+    /// Something like a dialog over the whole window.
+    struct Covered {
+        focus: FocusHandle,
+        pressed: bool,
+        chosen: bool,
+    }
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let cover = div().absolute().inset_0().occlude().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.pressed = true),
+            );
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|this, _: &Chosen, _, _| this.chosen = true))
+                .child(deferred(cover).with_priority(3))
+        }
+    }
+
+    #[gpui::test]
+    fn test_menu_is_over_everything(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let covered = cx.new(|cx| Covered {
+                focus: cx.focus_handle(),
+                pressed: false,
+                chosen: false,
+            });
+            covered.read(cx).focus.clone().focus(window, cx);
+            view = Some(covered.clone());
+            Root::new(covered, window, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let menu = NativeMenu::new().menu("Choose", Box::new(Chosen));
+            menu.show(gpui::point(px(100.), px(100.)), window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_click(gpui::point(px(120.), px(115.)), Modifiers::none());
+        view.unwrap().read_with(cx, |view, _| {
+            assert_eq!((view.pressed, view.chosen), (false, true));
+        });
+    }
 }
